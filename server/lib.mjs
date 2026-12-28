@@ -164,12 +164,27 @@ export async function ai(action, input, image) {
     }),
     signal: AbortSignal.timeout(85000),
   });
-  if (!res.ok)
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const err = data.error || {};
+
+    const code = String(err.code || err.type || "unknown")
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .slice(0, 100);
+
+    console.error("OpenAI API error", {
+      status: res.status,
+      code,
+      request_id: res.headers.get("x-request-id")
+    });
+
     throw Error(
       "KI-Anfrage fehlgeschlagen (" +
-        res.status +
-        "). Modell und Guthaben prüfen.",
+      res.status + "): " + code
     );
+  }
+
   let j = await res.json(),
     str = j.output
       .flatMap((x) => x.content || [])
