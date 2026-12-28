@@ -147,6 +147,7 @@ export function WeekPlanner({
     [diet, setDiet] = useState(diets[0]),
     [focus, setFocus] = useState<string[]>([]),
     [scope, setScope] = useState("both"),
+    [selectedDays, setSelectedDays] = useState<string[]>(() => [...dates]),
     [persons, setPersons] = useState(2),
     [maxMinutes, setMaxMinutes] = useState(0),
     [avoid, setAvoid] = useState(""),
@@ -170,7 +171,8 @@ export function WeekPlanner({
       stop.current = true;
     };
   }, []);
-  const available = planTargets(dates, scope, replace, existing),
+  const selectedDates = dates.filter((d) => selectedDays.includes(d)),
+    available = planTargets(selectedDates, scope, replace, existing),
     preferences = {
       diet,
       focus,
@@ -434,7 +436,8 @@ export function WeekPlanner({
         <div className="wp-result-head">
           <div>
             <small>
-              {label(dates[0])} – {label(dates[6])}
+              {label(dates[0])} – {label(dates[6])} · {selectedDates.length}{" "}
+              ausgewählte {selectedDates.length === 1 ? "Tag" : "Tage"}
             </small>
             <h2>
               {draft.length} von {targets.length} Mahlzeiten
@@ -646,7 +649,99 @@ export function WeekPlanner({
           <p>
             {label(dates[0])} bis {label(dates[6])}
           </p>
-          <h3>Mahlzeiten</h3>
+          <div className="wp-days-section">
+            <div className="between">
+              <h3>Welche Tage sollen geplant werden?</h3>
+              <small aria-live="polite">
+                {selectedDates.length} von {dates.length}
+              </small>
+            </div>
+            <div
+              className="wp-day-presets flex"
+              aria-label="Schnellauswahl Tage"
+            >
+              <button type="button" onClick={() => setSelectedDays([...dates])}>
+                Alle Tage
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedDays(
+                    dates.filter((d) => {
+                      const day = new Date(d + "T12:00").getDay();
+                      return day >= 1 && day <= 5;
+                    }),
+                  )
+                }
+              >
+                Mo–Fr
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedDays(
+                    dates.filter((d) => {
+                      const day = new Date(d + "T12:00").getDay();
+                      return day === 0 || day === 6;
+                    }),
+                  )
+                }
+              >
+                Wochenende
+              </button>
+              <button type="button" onClick={() => setSelectedDays([])}>
+                Keine Tage
+              </button>
+            </div>
+            <div
+              className="wp-day-grid"
+              role="group"
+              aria-label="Planungstage auswählen"
+            >
+              {dates.map((d) => {
+                const active = selectedDays.includes(d),
+                  dt = new Date(d + "T12:00");
+                return (
+                  <button
+                    type="button"
+                    key={d}
+                    aria-label={label(d)}
+                    aria-pressed={active}
+                    className={"wp-day " + (active ? "selected" : "")}
+                    onClick={() =>
+                      setSelectedDays((old) =>
+                        old.includes(d)
+                          ? old.filter((x) => x !== d)
+                          : [...old, d],
+                      )
+                    }
+                  >
+                    <span>
+                      {dt
+                        .toLocaleDateString("de-DE", { weekday: "short" })
+                        .replace(/\.$/, "")}
+                    </span>
+                    <b>
+                      {dt.toLocaleDateString("de-DE", {
+                        day: "2-digit",
+                        month: "2-digit",
+                      })}
+                    </b>
+                    <span className="wp-day-mark" aria-hidden="true">
+                      {active && <Check size={14} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p>Nicht ausgewählte Tage bleiben unverändert.</p>
+            {!selectedDates.length && (
+              <p className="notice" role="status">
+                Bitte mindestens einen Tag auswählen.
+              </p>
+            )}
+          </div>
+          <h3>Mahlzeiten an den ausgewählten Tagen</h3>
           <div className="wp-options">
             {[
               ["lunch", "Nur Mittagessen"],
@@ -710,6 +805,20 @@ export function WeekPlanner({
             <div>
               <h3>{available.length} Mahlzeiten werden geplant</h3>
               <p>
+                {selectedDates.length}{" "}
+                {selectedDates.length === 1
+                  ? "ausgewählter Tag"
+                  : "ausgewählte Tage"}
+                :{" "}
+                {selectedDates
+                  .map((d) =>
+                    new Date(d + "T12:00").toLocaleDateString("de-DE", {
+                      weekday: "short",
+                    }),
+                  )
+                  .join(", ")}
+              </p>
+              <p>
                 {diet}
                 {focus.length ? " · " + focus.join(" · ") : ""} · {persons}{" "}
                 Portionen ·{" "}
@@ -745,7 +854,11 @@ export function WeekPlanner({
           <span />
         )}
         {step < 2 ? (
-          <button className="primary" onClick={() => setStep(step + 1)}>
+          <button
+            className="primary"
+            disabled={step === 1 && !selectedDates.length}
+            onClick={() => setStep(step + 1)}
+          >
             Weiter <ArrowRight />
           </button>
         ) : (

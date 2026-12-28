@@ -837,3 +837,69 @@ aside {
 .wp-nav {
   margin-top: 3px;
 }
+
+/* Select the days to include in a weekly plan. */
+.wp-days-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.wp-days-section .between {
+  align-items: baseline;
+}
+.wp-days-section .between small {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 650;
+}
+.wp-day-presets {
+  gap: 6px;
+}
+.wp-day-presets button {
+  font-size: 12px;
+  min-height: 36px;
+  padding: 7px 10px;
+}
+.wp-day-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.wp-day {
+  min-height: 74px;
+  padding: 8px 3px;
+  flex-direction: column;
+  gap: 3px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.wp-day b {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.wp-day.selected {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.wp-day-mark {
+  border: 1px solid var(--line);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.wp-day.selected .wp-day-mark {
+  background: var(--accent);
+  color: var(--panel);
+  border-color: var(--accent);
+}
+.wp-day-mark svg {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 480px) {
+  .wp-day-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

@@ -1628,7 +1628,7 @@ function App({ s }) {
             </div>
           </article>
           <p>
-            Unser Zuhause 1.2 · Produktdaten von{" "}
+            Unser Zuhause 1.2.1 · Produktdaten von{" "}
             <a href="https://world.openfoodfacts.org/">Open Food Facts</a>{" "}
             (ODbL). KI-Funktionen über OpenAI. Bilder und Anfragen werden nur
             nach Auswahl der jeweiligen Funktion gesendet.
