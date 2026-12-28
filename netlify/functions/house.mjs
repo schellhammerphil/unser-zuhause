@@ -6,6 +6,7 @@ import {
   send,
   validPush,
   recipePhotoPages,
+  validateWeekInput,
 } from "../../server/lib.mjs";
 export default async (req) => {
   const reply = (value, status = 200) =>
@@ -33,10 +34,14 @@ export default async (req) => {
     if (raw.length > 3800000) return reply({}, 413);
     const { action, input, image } = JSON.parse(raw);
     if (action === "recipe_photo") recipePhotoPages(image);
+    if (["week_select", "week_web"].includes(action))
+      validateWeekInput(action, input);
     let paid = [
       "photo",
       "receipt",
       "week",
+      "week_select",
+      "week_web",
       "recipe",
       "search",
       "recipe_photo",

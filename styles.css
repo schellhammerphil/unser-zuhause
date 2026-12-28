@@ -695,3 +695,145 @@ aside {
     transition: none !important;
   }
 }
+
+/* Weekly meal planner */
+.wp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.wp h2 {
+  font-size: clamp(23px, 5vw, 29px);
+  line-height: 1.13;
+}
+.wp h3 {
+  margin-top: 4px;
+}
+.wp-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wp-bars {
+  display: flex;
+  gap: 5px;
+}
+.wp-bars span {
+  height: 4px;
+  flex: 1;
+  border-radius: 4px;
+  background: var(--line);
+}
+.wp-bars span.on {
+  background: var(--accent);
+}
+.wp-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wp-choice {
+  text-align: left;
+  justify-content: flex-start;
+  border: 1px solid var(--line);
+  min-height: 46px;
+}
+.wp-choice.selected {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.wp label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+.wp textarea {
+  min-height: 68px;
+  resize: vertical;
+  width: 100%;
+}
+.wp-check {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px !important;
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.wp-check input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.wp-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  background: var(--tint);
+  border-radius: 16px;
+}
+.wp-result-head svg {
+  color: var(--accent);
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+}
+.wp-result-head p {
+  margin-top: 4px;
+}
+.wp-status,
+.wp-meal {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.wp-meal > b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.wp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.wp-tag svg {
+  width: 13px;
+  height: 13px;
+}
+.wp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  align-self: flex-start;
+}
+.wp-warning {
+  color: var(--muted);
+  font-weight: 600;
+}
+.wp-meal pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wp-meal summary {
+  font-size: 13px;
+  cursor: pointer;
+}
+.wp-meal .plain {
+  min-height: 30px;
+  align-self: flex-start;
+}
+.wp-nav {
+  margin-top: 3px;
+}

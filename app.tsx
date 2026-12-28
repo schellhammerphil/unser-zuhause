@@ -56,6 +56,7 @@ import {
 } from "./core";
 import { client, api, connect, push } from "./sync";
 import "./styles.css";
+import { WeekPlanner } from "./week-plan";
 const photoUrl = (s) =>
   typeof s === "string" && s.startsWith("data:image/jpeg;base64,")
     ? s
@@ -1627,7 +1628,7 @@ function App({ s }) {
             </div>
           </article>
           <p>
-            Unser Zuhause 1.1 · Produktdaten von{" "}
+            Unser Zuhause 1.2 · Produktdaten von{" "}
             <a href="https://world.openfoodfacts.org/">Open Food Facts</a>{" "}
             (ODbL). KI-Funktionen über OpenAI. Bilder und Anfragen werden nur
             nach Auswahl der jeweiligen Funktion gesendet.
@@ -1693,7 +1694,18 @@ function App({ s }) {
           </button>
         </>
       );
-    if (["week", "idea", "search"].includes(t))
+    if (t === "week")
+      return (
+        <WeekPlanner
+          dates={week}
+          recipes={recipes}
+          stock={stock}
+          existing={meals}
+          close={close}
+          onApply={(rows) => s.change(...rows) !== false}
+        />
+      );
+    if (["idea", "search"].includes(t))
       return (
         <>
           {area(
