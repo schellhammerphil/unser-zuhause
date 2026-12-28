@@ -168,6 +168,268 @@ async function jpg(file, size = 1500) {
   img.close();
   return c.toDataURL("image/jpeg", size < 600 ? 0.65 : 0.78);
 }
+// Resize a recipe page for OCR while keeping enough resolution for small print.
+async function recipePage(file: File): Promise<string> {
+  let image: CanvasImageSource;
+  let width: number, height: number;
+  try {
+    const bitmap = await createImageBitmap(file);
+    image = bitmap;
+    width = bitmap.width;
+    height = bitmap.height;
+  } catch {
+    // Safari can decode some Photos formats through an image element.
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    try {
+      img.src = url;
+      await img.decode();
+      image = img;
+      width = img.naturalWidth;
+      height = img.naturalHeight;
+    } catch {
+      throw Error(
+        "Dieses Bildformat konnte nicht geöffnet werden. Bitte ein JPEG oder PNG auswählen.",
+      );
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const canvas = document.createElement("canvas");
+  try {
+    for (const [size, quality] of [
+      [2200, 0.86],
+      [2000, 0.78],
+      [1650, 0.72],
+      [1350, 0.67],
+      [1100, 0.6],
+    ]) {
+      const scale = Math.min(1, size / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx)
+        throw Error("Bildvorbereitung ist auf diesem Gerät nicht möglich.");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/jpeg", quality);
+      if (data.startsWith("data:image/jpeg;base64,") && data.length <= 760000)
+        return data;
+    }
+    throw Error(
+      "Das Foto ist zu groß. Bitte näher an die Rezeptseite herangehen oder das Bild zuschneiden.",
+    );
+  } finally {
+    if ("close" in image && typeof image.close === "function") image.close();
+    canvas.width = canvas.height = 0;
+  }
+}
+
+function RecipePhotoImport({ onExtract }) {
+  const [images, setImages] = use<{ id: string; data: string }[]>([]);
+  const [working, setWorking] = use("");
+  const [error, setError] = use("");
+  const camera = useRef<HTMLInputElement>(null),
+    gallery = useRef<HTMLInputElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  async function addPages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.currentTarget.files || []);
+    e.currentTarget.value = "";
+    if (!files.length || working) return;
+    if (images.length + files.length > 4) {
+      setError(
+        "Maximal vier Fotos pro Rezept. Bitte weniger Bilder auswählen.",
+      );
+      return;
+    }
+    setError("");
+    setWorking("Fotos werden vorbereitet …");
+    const prepared = [];
+    try {
+      for (const file of files) {
+        try {
+          prepared.push({ id: id(), data: await recipePage(file) });
+        } catch (e) {
+          if (alive.current)
+            setError(
+              e instanceof Error
+                ? e.message
+                : "Ein Foto konnte nicht geöffnet werden.",
+            );
+        }
+      }
+      if (alive.current) setImages((old) => [...old, ...prepared]);
+    } finally {
+      if (alive.current) setWorking("");
+    }
+  }
+
+  function reorder(i: number, step: number) {
+    setImages((old) => {
+      const next = [...old];
+      [next[i], next[i + step]] = [next[i + step], next[i]];
+      return next;
+    });
+  }
+
+  async function recognize() {
+    if (!images.length || working) return;
+    if (!navigator.onLine) {
+      setError(
+        "Zum Erkennen der Fotos ist eine Internetverbindung erforderlich.",
+      );
+      return;
+    }
+    setError("");
+    setWorking("Rezept wird gelesen …");
+    try {
+      const result = await api(
+        "recipe_photo",
+        {},
+        images.map((p) => p.data),
+      );
+      if (!result?.recipe || !Array.isArray(result.warnings))
+        throw Error(
+          "Keine lesbaren Rezeptdaten erhalten. Bitte die Fotos prüfen.",
+        );
+      if (alive.current) onExtract(result);
+    } catch (e) {
+      if (alive.current)
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Rezept konnte nicht gelesen werden.",
+        );
+    } finally {
+      if (alive.current) setWorking("");
+    }
+  }
+
+  return (
+    <>
+      <p>
+        Fotografiere Zutaten und Zubereitung für ein Rezept oder wähle bis zu
+        vier Seiten aus deiner Mediathek.
+      </p>
+      <div className="flex">
+        <button
+          type="button"
+          disabled={!!working || images.length >= 4}
+          onClick={() => camera.current?.click()}
+        >
+          <Camera /> Foto aufnehmen
+        </button>
+        <button
+          type="button"
+          disabled={!!working || images.length >= 4}
+          onClick={() => gallery.current?.click()}
+        >
+          <Plus /> Fotos auswählen
+        </button>
+        <input
+          ref={camera}
+          aria-label="Rezeptkamera"
+          hidden
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={addPages}
+        />
+        <input
+          ref={gallery}
+          aria-label="Rezeptfotos"
+          hidden
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={addPages}
+        />
+      </div>
+      {images.length > 0 && (
+        <div>
+          <small>{images.length} von 4 Seiten · Reihenfolge prüfen</small>
+          {images.map((p, i) => (
+            <div
+              key={p.id}
+              className="row"
+              style={{ alignItems: "center", flexWrap: "wrap" }}
+            >
+              <img
+                src={p.data}
+                alt={"Rezeptseite " + (i + 1)}
+                style={{
+                  width: 76,
+                  height: 100,
+                  objectFit: "contain",
+                  borderRadius: 10,
+                  background: "var(--soft)",
+                }}
+              />
+              <div className="grow">
+                <b>Seite {i + 1}</b>
+                <div className="flex">
+                  <button
+                    type="button"
+                    disabled={!!working || i === 0}
+                    onClick={() => reorder(i, -1)}
+                    aria-label={"Seite " + (i + 1) + " nach vorne"}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!working || i === images.length - 1}
+                    onClick={() => reorder(i, 1)}
+                    aria-label={"Seite " + (i + 1) + " nach hinten"}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={() =>
+                      setImages((old) => old.filter((x) => x.id !== p.id))
+                    }
+                    aria-label={"Seite " + (i + 1) + " entfernen"}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      <p>
+        Mit „Rezept erkennen“ sendest du die ausgewählten Fotos zur Auswertung
+        an OpenAI. Die Originalfotos werden nicht in der Haushaltsdatenbank
+        gespeichert.
+      </p>
+      <button
+        type="button"
+        className="primary"
+        disabled={!images.length || !!working}
+        onClick={recognize}
+      >
+        <Sparkles /> {working || "Rezept erkennen"}
+      </button>
+      {working && <progress aria-label={working} />}
+    </>
+  );
+}
 function Login({ error }) {
   const [msg, set] = use(error);
   return (
@@ -475,6 +737,20 @@ function App({ s }) {
     }
     if (x.type === "recipe" && !x.ingredients?.trim())
       return alert("Zutaten fehlen.");
+    if (x.type === "recipe") {
+      if (
+        !Number.isInteger(Number(x.servings)) ||
+        Number(x.servings) < 1 ||
+        Number(x.servings) > 100
+      )
+        return alert("Bitte eine gültige Portionenzahl eingeben.");
+      for (const k of ["prepMinutes", "cookMinutes"]) {
+        if (x[k] === "" || x[k] == null) delete x[k];
+        else x[k] = Number(x[k]);
+      }
+      delete x.scanWarnings;
+      delete x.scanDraft;
+    }
     for (let k of ["qty", "minutes", "servings"])
       if (x[k] != null) x[k] = +x[k];
     if (x.type === "task" && x.date !== data[x.id]?.date) x.anchor = x.date;
@@ -556,7 +832,10 @@ function App({ s }) {
     </label>
   );
   const match = (x) =>
-    [x.name, x.ingredients].join(" ").toLowerCase().includes(q.toLowerCase());
+    [x.name, x.ingredients, x.category, x.sourceNote]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.toLowerCase());
   const empty = (text) => <p className="empty">{text}</p>;
   const fromRecipe = (r, servings) => ({ recipe: r.id, servings });
   function missing(ms) {
@@ -1166,8 +1445,11 @@ function App({ s }) {
           <div className="flex">
             <button
               className="primary"
-              onClick={() => M({ type: "search", wishes: q })}
+              onClick={() => M({ type: "recipePhoto" })}
             >
+              <Camera /> Rezept fotografieren
+            </button>
+            <button onClick={() => M({ type: "search", wishes: q })}>
               <Search />
               Websuche
             </button>
@@ -1216,6 +1498,7 @@ function App({ s }) {
                   >
                     <h2>{r.name}</h2>
                     <small>
+                      {r.category ? r.category + " · " : ""}
                       {r.minutes ? r.minutes + " Min. · " : ""}
                       {n
                         ? n + " Zutaten fehlen für zwei"
@@ -1234,7 +1517,7 @@ function App({ s }) {
           </div>
           {!recipes.length &&
             empty(
-              "Suche online nach einem Gericht oder lege dein erstes Rezept an.",
+              "Fotografiere dein Lieblingsrezept, suche im Web oder lege es manuell an.",
             )}
         </>
       );
@@ -1344,7 +1627,7 @@ function App({ s }) {
             </div>
           </article>
           <p>
-            Unser Zuhause 1.0 · Produktdaten von{" "}
+            Unser Zuhause 1.1 · Produktdaten von{" "}
             <a href="https://world.openfoodfacts.org/">Open Food Facts</a>{" "}
             (ODbL). KI-Funktionen über OpenAI. Bilder und Anfragen werden nur
             nach Auswahl der jeweiligen Funktion gesendet.
@@ -1373,6 +1656,25 @@ function App({ s }) {
           })}
           <p>Philipp & Leonie</p>
         </nav>
+      );
+    if (t === "recipePhoto")
+      return (
+        <RecipePhotoImport
+          onExtract={({ recipe: r, warnings }) => {
+            M({
+              ...adapt(r),
+              servings: r.servings ?? "",
+              minutes: r.minutes ?? "",
+              prepMinutes: r.prepMinutes ?? "",
+              cookMinutes: r.cookMinutes ?? "",
+              category: r.category || "",
+              nutrition: r.nutrition || "",
+              sourceNote: r.sourceNote || "",
+              scanWarnings: warnings,
+              scanDraft: true,
+            });
+          }}
+        />
       );
     if (t === "barcode")
       return (
@@ -1578,6 +1880,22 @@ function App({ s }) {
         <>
           {photoUrl(m.image) && <img src={m.image} className="preview" />}
           <h2>{m.name}</h2>
+          {(m.category ||
+            m.minutes > 0 ||
+            m.prepMinutes != null ||
+            m.cookMinutes != null) && (
+            <small>
+              {[
+                m.category,
+                m.minutes > 0 && m.minutes + " Min. gesamt",
+                m.prepMinutes != null && m.prepMinutes + " Min. Vorbereitung",
+                m.cookMinutes != null && m.cookMinutes + " Min. Garzeit",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          )}
+          {m.sourceNote && <small>Quelle: {m.sourceNote}</small>}
           {safe(m.url) && (
             <a target="_blank" rel="noreferrer" href={m.url}>
               Originalrezept ↗
@@ -1591,6 +1909,12 @@ function App({ s }) {
             </p>
           ))}
           <pre>{m.instructions}</pre>
+          {m.nutrition && (
+            <>
+              <h3>Nährwerte (Rezeptangabe)</h3>
+              <pre>{m.nutrition}</pre>
+            </>
+          )}
           <div className="flex">
             <button onClick={() => M(original)}>Bearbeiten</button>
             <button
@@ -1640,6 +1964,23 @@ function App({ s }) {
       );
     return (
       <form onSubmit={submit}>
+        {t === "recipe" && m.scanDraft && (
+          <div className="notice">
+            <b>Rezept erkannt – bitte prüfen</b>
+            <p>
+              Kontrolliere Zutaten, Mengen, Portionen und Zubereitung anhand der
+              Vorlage. Erst beim Speichern wird das Rezept mit Leonie bzw.
+              Philipp geteilt.
+            </p>
+            {!!m.scanWarnings?.length && (
+              <ul>
+                {m.scanWarnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {["expense", "stock", "shop", "recipe", "task"].includes(t) &&
           input("Bezeichnung", "name", "text", { maxLength: 180 })}
         {["expense", "transfer", "task", "stock"].includes(t) &&
@@ -1700,7 +2041,7 @@ function App({ s }) {
           <>
             <div className="two">
               {input("Portionen", "servings", "number", { min: 1, max: 100 })}
-              {input("Minuten", "minutes", "number", {
+              {input("Gesamtzeit in Minuten", "minutes", "number", {
                 min: 0,
                 required: false,
               })}
@@ -1711,21 +2052,58 @@ function App({ s }) {
               true,
             )}
             {area("Zubereitung", "instructions")}
+            {input("Rezeptkategorie (optional)", "category", "text", {
+              required: false,
+              maxLength: 100,
+            })}
+            <details open={m.scanDraft || undefined}>
+              <summary>Weitere Angaben zum Rezept</summary>
+              <div className="two" style={{ margin: "10px 0" }}>
+                {input("Vorbereitung (Min.)", "prepMinutes", "number", {
+                  min: 0,
+                  max: 10080,
+                  required: false,
+                })}
+                {input("Garzeit (Min.)", "cookMinutes", "number", {
+                  min: 0,
+                  max: 10080,
+                  required: false,
+                })}
+              </div>
+              {area("Nährwerte laut Rezept (optional)", "nutrition")}
+              {input("Kochbuch / Quelle (optional)", "sourceNote", "text", {
+                required: false,
+                maxLength: 300,
+              })}
+            </details>
             {!m.image?.startsWith("data:") &&
               input("Foto-URL (HTTPS)", "image", "url", {
                 required: false,
                 pattern: "https://.*",
               })}
+            {photoUrl(m.image) && (
+              <img className="preview" alt="Rezeptbild" src={m.image} />
+            )}
             <label className="button">
-              Eigenes Foto
+              <Camera /> Gerichtsfoto hinzufügen
               <input
                 hidden
                 type="file"
                 accept="image/*"
                 onChange={async (e) => {
                   if (e.target.files[0]) {
-                    let image = await jpg(e.target.files[0], 380);
-                    patch({ image });
+                    const file = e.target.files[0],
+                      recipeId = m.id;
+                    try {
+                      const image = await jpg(file, 380);
+                      M((old) =>
+                        old?.id === recipeId ? { ...old, image } : old,
+                      );
+                    } catch {
+                      alert(
+                        "Gerichtsfoto konnte nicht geöffnet werden. Bitte JPEG oder PNG verwenden.",
+                      );
+                    }
                   }
                 }}
               />
@@ -1877,6 +2255,7 @@ function App({ s }) {
     week: "Woche planen",
     idea: "Rezeptidee",
     link: "Rezept importieren",
+    recipePhoto: "Rezept fotografieren",
     search: "Rezeptsuche",
     review: "Produkte prüfen",
     preview: "Vorschlag prüfen",

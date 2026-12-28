@@ -1,4 +1,12 @@
-import { db, env, ai, readPage, send, validPush } from "../../server/lib.mjs";
+import {
+  db,
+  env,
+  ai,
+  readPage,
+  send,
+  validPush,
+  recipePhotoPages,
+} from "../../server/lib.mjs";
 export default async (req) => {
   const reply = (value, status = 200) =>
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -24,14 +32,23 @@ export default async (req) => {
     let raw = await req.text();
     if (raw.length > 3800000) return reply({}, 413);
     const { action, input, image } = JSON.parse(raw);
-    let paid = ["photo", "receipt", "week", "recipe", "search"].includes(
-      action,
-    );
+    if (action === "recipe_photo") recipePhotoPages(image);
+    let paid = [
+      "photo",
+      "receipt",
+      "week",
+      "recipe",
+      "search",
+      "recipe_photo",
+    ].includes(action);
     const { data: n, error } = await c.rpc("charge", {
       p: user.id,
       b: new Date().toISOString().slice(0, 10) + (paid ? "ai" : "api"),
     });
-    if (error || n > (paid ? Number(env.AI_LIMIT || 12) : 180))
+    const configured = Number(env.AI_LIMIT ?? 12);
+    const limit =
+      Number.isSafeInteger(configured) && configured >= 0 ? configured : 12;
+    if (error || n > (paid ? limit : 180))
       return reply({ error: "Tageslimit oder Datenbank prüfen" }, 429);
     if (action === "subscribe" || action === "unsubscribe") {
       if (!validPush(input)) throw Error("Push-Dienst nicht unterstützt");
