@@ -39,7 +39,10 @@ import {
   iso,
   plus,
   people,
-  stores,
+  transferBought,
+  berlinClock,
+  taskTime,
+  taskIsDue,
   cats,
   money,
   ledger,
@@ -57,6 +60,7 @@ import {
 import { client, api, connect, push } from "./sync";
 import "./styles.css";
 import { WeekPlanner } from "./week-plan";
+import { Leftovers } from "./leftovers";
 const photoUrl = (s) =>
   typeof s === "string" && s.startsWith("data:image/jpeg;base64,")
     ? s
@@ -66,7 +70,7 @@ const pages = [
     "Finanzen",
     "Essensplan",
     "Einkauf",
-    "Vorräte",
+    "Vorrat",
     "Rezepte",
     "Aufgaben",
     "Einstellungen",
@@ -479,7 +483,6 @@ function App({ s }) {
     [m, M] = use<any>(null),
     [q, Q] = use(""),
     [offset, O] = use(0),
-    [store, S] = use(stores[0]),
     [pick, K] = use<any>(null),
     [busy, B] = use(""),
     [toast, T] = use(""),
@@ -507,6 +510,8 @@ function App({ s }) {
     }
   }, [toast]);
   const today = iso(),
+    store = "Vorrat",
+    taskClock = berlinClock(),
     start = plus(today, (-(new Date().getDay() + 6) % 7) + offset * 7),
     week = Array.from({ length: 7 }, (_, i) => plus(start, i)),
     person = s.person;
@@ -535,9 +540,12 @@ function App({ s }) {
     open = shopping.filter((x) => !x.done),
     bought = shopping.filter((x) => x.done),
     tasks = list("task").sort(
-      (a, b) => +a.done - +b.done || a.date.localeCompare(b.date),
+      (a, b) =>
+        +!!a.done - +!!b.done ||
+        a.date.localeCompare(b.date) ||
+        taskTime(a).localeCompare(taskTime(b)),
     ),
-    due = tasks.filter((x) => !x.done && x.date <= today),
+    due = tasks.filter((x) => !x.done && taskIsDue(x, taskClock)),
     recipes = list("recipe").sort(
       (a, b) =>
         Number(!!b.fav) - Number(!!a.fav) || a.name.localeCompare(b.name),
@@ -588,6 +596,7 @@ function App({ s }) {
             split: prefs.split,
           }
         : {}),
+      ...(type === "task" ? { remindAt: "09:00", reminderEnabled: true } : {}),
       ...(["shop", "stock"].includes(type)
         ? { qty: 1, unit: "Stück", store, dept: "" }
         : {}),
@@ -754,7 +763,12 @@ function App({ s }) {
     }
     for (let k of ["qty", "minutes", "servings"])
       if (x[k] != null) x[k] = +x[k];
-    if (x.type === "task" && x.date !== data[x.id]?.date) x.anchor = x.date;
+    if (x.type === "stock") x.store = "Vorrat";
+    if (x.type === "task") {
+      x.remindAt = taskTime(x);
+      x.reminderEnabled = x.reminderEnabled !== false;
+      if (x.date !== data[x.id]?.date) x.anchor = x.date;
+    }
     save(x);
   }
   function remove(x) {
@@ -766,7 +780,7 @@ function App({ s }) {
       save(x.id);
   }
   function complete(x) {
-    if (x.type === "task" && !x.done && x.repeat !== "Einmal") {
+    if (x.type === "task" && !x.done && x.repeat && x.repeat !== "Einmal") {
       change(
         { ...x, done: true },
         { ...x, id: id(), date: next(x.date, x.repeat, x.anchor || x.date) },
@@ -873,11 +887,7 @@ function App({ s }) {
       change(...ops, { ...meal, cooked: true });
   }
   function bulk(items, target, location = store) {
-    const pool = [
-        ...(target === "shop"
-          ? open
-          : stock.filter((x) => x.store === location && !x.date)),
-      ],
+    const pool = [...(target === "shop" ? open : stock.filter((x) => !x.date))],
       ops = new Map();
     for (let item of items) {
       const a = { name: item.name.trim(), qty: +item.qty, unit: item.unit };
@@ -897,6 +907,7 @@ function App({ s }) {
       let y = ops.get(x.id) || x;
       ops.set(x.id, {
         ...y,
+        ...(target === "stock" ? { store: "Vorrat" } : {}),
         qty: round(y.qty + (a.qty * factor(a)) / factor(y)),
       });
     }
@@ -1092,8 +1103,14 @@ function App({ s }) {
   );
   const alerts = (
     <>
-      {soon.map((x) => line(x, "MHD · " + dateLabel(x.date) + " · " + x.store))}
-      {due.map((x) => line(x, x.person + " · " + dateLabel(x.date), true))}
+      {soon.map((x) => line(x, "MHD · " + dateLabel(x.date)))}
+      {due.map((x) =>
+        line(
+          x,
+          x.person + " · " + dateLabel(x.date) + " · " + taskTime(x) + " Uhr",
+          true,
+        ),
+      )}
       {Object.entries(prefs.budgets).map(([k, v]) =>
         Number(v) > 0 &&
         sum(current.filter((x) => k === "Gesamt" || x.cat === k)) >= +v ? (
@@ -1335,26 +1352,28 @@ function App({ s }) {
             {add("shop")}
             <button onClick={prefsEdit}>Abteilungen sortieren</button>
             {bought.length > 0 && (
-              <>
-                <button
-                  onClick={() =>
-                    M({
-                      type: "checkout",
-                      items: bought.map((x) => ({ ...x, store: stores[0] })),
-                    })
+              <button
+                className="primary"
+                onClick={() => {
+                  try {
+                    const ops = transferBought(
+                      data,
+                      bought.map((x) => x.id),
+                    );
+                    if (!ops.length) return;
+                    if (s.change(...ops) === false) return;
+                    T(
+                      `${bought.length} ${bought.length === 1 ? "Einkauf" : "Einkäufe"} in Vorrat übernommen`,
+                    );
+                    if (confirm("Einkauf zusätzlich als Ausgabe erfassen?"))
+                      edit("expense", { name: "Einkauf" });
+                  } catch (e) {
+                    alert(e.message);
                   }
-                >
-                  In Vorräte übernehmen
-                </button>
-                <button
-                  onClick={() => {
-                    if (confirm("Gekaufte Einträge entfernen?"))
-                      change(...bought.map((x) => x.id));
-                  }}
-                >
-                  Erledigte entfernen
-                </button>
-              </>
+                }}
+              >
+                <Check /> Abgehakte leeren & in Vorrat
+              </button>
             )}
           </div>
           <article className="card">
@@ -1385,37 +1404,25 @@ function App({ s }) {
       body = (
         <>
           <div className="flex">
-            {stores.map((n) => (
-              <button
-                key={n}
-                className={n === store ? "selected" : ""}
-                onClick={() => S(n)}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-          <div className="flex">
             {add("stock")}
             {photo("photo", "Foto erkennen")}
             <button onClick={() => M({ type: "barcode" })}>
               <ScanBarcode />
               Barcode
             </button>
-            <button
-              onClick={() => {
-                go(5);
-                M({ type: "idea" });
-              }}
-            >
+            <button onClick={() => M({ type: "leftovers" })}>
               <Sparkles />
               Resteverwertung
             </button>
           </div>
           <article className="card">
-            {search("Vorräte durchsuchen")}
+            <div className="between">
+              <h2>Alle Lebensmittel & Vorräte</h2>
+              <small>{stock.length} Einträge</small>
+            </div>
+            {search("Vorrat durchsuchen")}
             {stock
-              .filter((x) => x.store === store && match(x))
+              .filter((x) => match(x))
               .map((x) =>
                 line(
                   x,
@@ -1434,7 +1441,7 @@ function App({ s }) {
                   </>,
                 ),
               )}
-            {!stock.some((x) => x.store === store) &&
+            {!stock.length &&
               empty("Hier sind noch keine Lebensmittel eingetragen.")}
           </article>
         </>
@@ -1457,7 +1464,7 @@ function App({ s }) {
             <button onClick={() => M({ type: "link" })}>
               Link importieren
             </button>
-            <button onClick={() => M({ type: "idea" })}>
+            <button onClick={() => M({ type: "leftovers" })}>
               <Sparkles />
               Aus Vorräten
             </button>
@@ -1545,12 +1552,19 @@ function App({ s }) {
                 .filter(
                   (x) =>
                     (filter === "Alle" || x.person === filter) &&
-                    (x.done ? 2 : x.date <= today ? 0 : 1) === i,
+                    (x.done ? 2 : taskIsDue(x, taskClock) ? 0 : 1) === i,
                 )
                 .map((x) =>
                   line(
                     x,
-                    x.person + " · " + dateLabel(x.date) + " · " + x.repeat,
+                    x.person +
+                      " · " +
+                      dateLabel(x.date) +
+                      " · " +
+                      taskTime(x) +
+                      " Uhr · " +
+                      (x.repeat || "Einmal") +
+                      (x.reminderEnabled === false ? " · Push aus" : ""),
                     !(x.done && x.repeat !== "Einmal"),
                   ),
                 )}
@@ -1581,8 +1595,9 @@ function App({ s }) {
           <article className="card">
             <h2>Erinnerungen</h2>
             <p>
-              Tägliche Hinweise zu Aufgaben, Haltbarkeit und Budgets auf diesem
-              Gerät.
+              Aufgaben zur gewählten Uhrzeit sowie nach 1, 7 und 30 Tagen,
+              sofern sie offen sind. Prüfung etwa alle fünf Minuten. Tägliche
+              MHD- und Budgethinweise. Push muss auf jedem Gerät aktiviert sein.
             </p>
             <div className="flex">
               {[true, false].map((v) => (
@@ -1628,7 +1643,7 @@ function App({ s }) {
             </div>
           </article>
           <p>
-            Unser Zuhause 1.2.1 · Produktdaten von{" "}
+            Unser Zuhause 1.3 · Produktdaten von{" "}
             <a href="https://world.openfoodfacts.org/">Open Food Facts</a>{" "}
             (ODbL). KI-Funktionen über OpenAI. Bilder und Anfragen werden nur
             nach Auswahl der jeweiligen Funktion gesendet.
@@ -1693,6 +1708,26 @@ function App({ s }) {
             Importieren
           </button>
         </>
+      );
+    if (t === "leftovers")
+      return (
+        <Leftovers
+          stock={stock}
+          onDraft={(r) =>
+            M({
+              ...adapt(r),
+              category: r.category || "",
+              sourceNote: "KI-Resteverwertung aus Vorrat",
+              scanWarnings: r.missing?.length
+                ? [
+                    "Fehlende Zutaten prüfen: " +
+                      r.missing.map((x) => x.name).join(", "),
+                  ]
+                : [],
+              scanDraft: "idea",
+            })
+          }
+        />
       );
     if (t === "week")
       return (
@@ -1782,7 +1817,7 @@ function App({ s }) {
           </button>
         </>
       );
-    if (t === "review" || t === "checkout") {
+    if (t === "review") {
       const update = (i, values) =>
         patch({
           items: m.items.map((x, j) => (i === j ? { ...x, ...values } : x)),
@@ -1791,7 +1826,6 @@ function App({ s }) {
         <>
           {m.image && <img className="preview" src={m.image} />}
           <p>{m.info}</p>
-          {m.target === "stock" && select("Lagerort", "store", stores)}
           {!m.items.length && empty("Keine weiteren Produkte.")}
           {m.items.map((a, i) => (
             <div key={i} className="row item">
@@ -1815,16 +1849,6 @@ function App({ s }) {
                   <option key={u}>{u}</option>
                 ))}
               </select>
-              {t === "checkout" && (
-                <select
-                  value={a.store}
-                  onChange={(e) => update(i, { store: e.target.value })}
-                >
-                  {stores.map((u) => (
-                    <option key={u}>{u}</option>
-                  ))}
-                </select>
-              )}
               <button
                 aria-label="Auslassen"
                 onClick={() =>
@@ -1841,32 +1865,13 @@ function App({ s }) {
                 className="primary"
                 onClick={() => {
                   try {
-                    if (
-                      t === "checkout" &&
-                      m.items.some((x) => !data[x.id]?.done)
-                    )
-                      throw Error(
-                        "Einkauf wurde geändert. Bitte nochmals öffnen.",
-                      );
-                    if (t === "checkout")
-                      change(
-                        ...stores.flatMap((loc) =>
-                          bulk(
-                            m.items.filter((x) => x.store === loc),
-                            "stock",
-                            loc,
-                          ),
-                        ),
-                        ...m.items.map((x) => x.id),
-                      );
-                    else change(...bulk(m.items, m.target, m.store));
+                    if (s.change(...bulk(m.items, m.target, store)) === false)
+                      return;
                     if (m.receipt) edit("expense", m.receipt);
-                    else if (
-                      t === "checkout" &&
-                      confirm("Einkauf auch als Ausgabe erfassen?")
-                    )
-                      edit("expense", { name: "Einkauf" });
-                    else T("Übernommen");
+                    else {
+                      close();
+                      T("Übernommen");
+                    }
                   } catch (e) {
                     alert(e.message);
                   }
@@ -1978,11 +1983,18 @@ function App({ s }) {
       <form onSubmit={submit}>
         {t === "recipe" && m.scanDraft && (
           <div className="notice">
-            <b>Rezept erkannt – bitte prüfen</b>
+            <b>
+              {m.scanDraft === "idea"
+                ? "KI-Rezeptidee – bitte prüfen"
+                : "Rezept erkannt – bitte prüfen"}
+            </b>
             <p>
-              Kontrolliere Zutaten, Mengen, Portionen und Zubereitung anhand der
-              Vorlage. Erst beim Speichern wird das Rezept mit Leonie bzw.
-              Philipp geteilt.
+              Kontrolliere Zutaten, Mengen, Portionen und Zubereitung
+              {m.scanDraft === "idea"
+                ? " mit eurem tatsächlichen Vorrat"
+                : " anhand der Vorlage"}
+              . Erst beim Speichern wird das Rezept mit Leonie bzw. Philipp
+              geteilt.
             </p>
             {!!m.scanWarnings?.length && (
               <ul>
@@ -2030,7 +2042,32 @@ function App({ s }) {
             {slider()}
           </>
         )}
-        {t === "task" && select("Zuständig", "person", [...people, "Beide"])}
+        {t === "task" && (
+          <>
+            {select("Zuständig", "person", [...people, "Beide"])}
+            <label>
+              Erinnerungszeit (Europe/Berlin)
+              <input
+                type="time"
+                required
+                value={m.remindAt ?? taskTime(m)}
+                onChange={(e) => patch({ remindAt: e.target.value })}
+              />
+            </label>
+            <label className="wp-check">
+              <input
+                type="checkbox"
+                checked={m.reminderEnabled !== false}
+                onChange={(e) => patch({ reminderEnabled: e.target.checked })}
+              />
+              Push-Erinnerung für diese Aufgabe
+            </label>
+            <small>
+              Am Fälligkeitstag zur gewählten Uhrzeit, bei offenen Aufgaben
+              erneut nach 1, 7 und 30 Tagen. Prüfung etwa alle 5 Minuten.
+            </small>
+          </>
+        )}
         {["task", "expense"].includes(t) &&
           select("Wiederholung", "repeat", repeat)}
         {t === "expense" && existing && (
@@ -2044,9 +2081,7 @@ function App({ s }) {
               {input("Menge", "qty", "number", { min: 0.001, step: 0.001 })}
               {select("Einheit", "unit", unitList)}
             </div>
-            {t === "stock"
-              ? select("Lagerort", "store", stores)
-              : select("Abteilung", "dept", ["", ...prefs.order])}
+            {t === "shop" && select("Abteilung", "dept", ["", ...prefs.order])}
           </>
         )}
         {t === "recipe" && (
@@ -2266,6 +2301,7 @@ function App({ s }) {
     view: "Rezept",
     week: "Woche planen",
     idea: "Rezeptidee",
+    leftovers: "Resteverwertung",
     link: "Rezept importieren",
     recipePhoto: "Rezept fotografieren",
     search: "Rezeptsuche",

@@ -903,3 +903,28 @@ aside {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Resteverwertung uses a compact, scrollable ingredient picker. */
+.wp-left-stock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 2px;
+}
+.wp-left-stock .wp-check {
+  align-items: center;
+}
+.wp-left-stock .wp-check span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wp-meal ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+.wp-meal h3 svg {
+  vertical-align: middle;
+}

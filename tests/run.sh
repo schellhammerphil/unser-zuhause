@@ -14,3 +14,9 @@ python3 -m http.server 4184 --bind 127.0.0.1 -d "$t/dist" >"$t/sync.log" 2>&1 &
 pid=$!
 sleep 1
 python3 tests/sync.py
+
+python3 tests/test_recipe_photo.py
+
+python3 tests/test_week_plan.py
+
+python3 tests/test_household_1_3.py

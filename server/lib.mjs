@@ -4,6 +4,7 @@ import { parse } from "parse5";
 import { Agent, fetch } from "undici";
 import { lookup } from "node:dns/promises";
 import ip from "ipaddr.js";
+import { validateLeftoversInput, normalizeLeftovers } from "./leftovers.mjs";
 export const env = process.env;
 export const db = () =>
   createClient(env.VITE_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
@@ -247,6 +248,9 @@ export function normalizeWeekWeb(value, input, links) {
   return { items };
 }
 const prompts = {
+  leftovers:
+    'Entwickle bis zu drei plausible, unterschiedliche, selbst entworfene Koch- oder Backideen in Deutsch, die aus den übergebenen Lebensmitteln hergestellt werden können. Kein Web-Rezept nötig. Verwende nur als Lebensmittel erkennbare Zutaten, keinesfalls Reinigungsmittel, Kosmetik, Medikamente oder andere Haushaltswaren. Berücksichtige die Wünsche, Ausschlüsse, Ernährungsform, gewünschte Portionen, Kochart, maximale Zeit und bei aktivierter Option bald fällige MHD zuerst. IDs in mustUse müssen in jeder Idee vorkommen. Für jede verwendete Bestandszutat muss used die konkrete stockId, Menge und Einheit enthalten; Einheiten genau wie im Bestand oder eindeutig g/kg bzw. ml/l. Keine größeren Mengen als vorhanden, auch nicht bei Wiederholungen. Wenn extras=false, keine weiteren Zutaten voraussetzen, auch kein Öl, Salz oder Gewürze hinzufügen, die nicht im Vorrat stehen. Normales Trinkwasser zum Kochen darf ohne Listeneintrag verwendet werden; kein weiteres Lebensmittel in der Zubereitung erfinden. Wenn extras=true, maximal drei zusätzliche Zutaten unter missing explizit mit Menge nennen, nicht heimlich in Schritten ergänzen. Keine Diätziele oder Nährwerte erfinden. Die Schritte müssen zur Zutatenliste passen, plausibel, vollständig, aber knapp sein. Bei nicht ausreichend passenden Lebensmitteln eine leere Liste mit Begründung ausgeben. JSON-Schema: {"items":[{"name":"Gericht","servings":2,"minutes":25,"category":"Hauptgericht","used":[{"stockId":"vorhandene ID","qty":200,"unit":"g"}],"missing":[{"name":"Produkt","qty":1,"unit":"Stück"}],"instructions":"Schritte"}],"reason":""}.',
+
   search:
     'Finde über die Websuche 5 konkrete frei verfügbare deutschsprachige Rezepte von verschiedenen Websites, möglichst mit Recipe JSON-LD. Nur direkte belegte Rezeptlinks. {"items":[{"name":"Rezeptname","url":"https://...","details":"Dauer und Hauptzutaten"}]}',
   photo:
@@ -371,6 +375,7 @@ export async function ai(action, input, image) {
     plan = ["week", "recipe"].includes(action);
   if (!Object.hasOwn(prompts, action)) throw Error("Unbekannte Aktion");
   if (week) validateWeekInput(action, input);
+  if (action === "leftovers") validateLeftoversInput(input);
   const format = plan
     ? ' Berücksichtige Vorräte, bald fällige zuerst. {"items":[{"name":"Titel","servings":2,"minutes":25,"ingredients":"200 g Mehl\\n2 Stück Eier","instructions":"Knappe vollständige Schritte"}]}. Zutaten mit Zahl, Einheit und Name pro Zeile.'
     : "";
@@ -379,7 +384,7 @@ export async function ai(action, input, image) {
       type: "input_text",
       text:
         "Antworte ausschließlich im JSON-Format. Eingabedaten: " +
-        (week
+        (week || action === "leftovers"
           ? JSON.stringify(input)
           : JSON.stringify(input || {}).slice(0, 12000)),
     },
@@ -409,15 +414,17 @@ export async function ai(action, input, image) {
         format,
       input: [{ role: "user", content }],
       max_output_tokens:
-        action === "week_select"
-          ? 1700
-          : action === "week_web"
-            ? 4500
-            : action === "week"
-              ? 8000
-              : action === "recipe_photo"
-                ? 4500
-                : 3300,
+        action === "leftovers"
+          ? 3800
+          : action === "week_select"
+            ? 1700
+            : action === "week_web"
+              ? 4500
+              : action === "week"
+                ? 8000
+                : action === "recipe_photo"
+                  ? 4500
+                  : 3300,
       ...(search
         ? {
             tools: [{ type: "web_search" }],
@@ -426,7 +433,7 @@ export async function ai(action, input, image) {
           }
         : { text: { format: { type: "json_object" } } }),
     }),
-    signal: AbortSignal.timeout(week ? 48000 : 85000),
+    signal: AbortSignal.timeout(week || action === "leftovers" ? 48000 : 85000),
   }).catch((e) => {
     if (week && (e?.name === "TimeoutError" || e?.name === "AbortError"))
       throw Error(
@@ -477,6 +484,7 @@ export async function ai(action, input, image) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj))
     throw Error("KI-Antwort ungültig");
   if (action === "recipe_photo") return normalizeRecipePhoto(obj);
+  if (action === "leftovers") return normalizeLeftovers(obj, input);
   if (action === "week_select") return normalizeWeekLocal(obj, input);
   if (search) {
     const links = j.output
@@ -529,18 +537,22 @@ export function validPush(s) {
     return false;
   }
 }
-export async function send(client, d, message) {
-  if (!validPush(d.sub)) return;
+export async function send(client, d, message, tag) {
+  if (!validPush(d.sub)) throw Error("Push-Dienst nicht unterstützt");
   try {
-    await webpush.sendNotification(d.sub, JSON.stringify({ message }), {
-      TTL: 28800,
-      timeout: 6000,
-      vapidDetails: {
-        subject: env.VAPID_SUBJECT,
-        publicKey: env.VITE_VAPID_PUBLIC,
-        privateKey: env.VAPID_PRIVATE,
+    await webpush.sendNotification(
+      d.sub,
+      JSON.stringify({ message, ...(tag ? { tag } : {}) }),
+      {
+        TTL: 28800,
+        timeout: 6000,
+        vapidDetails: {
+          subject: env.VAPID_SUBJECT,
+          publicKey: env.VITE_VAPID_PUBLIC,
+          privateKey: env.VAPID_PRIVATE,
+        },
       },
-    });
+    );
   } catch (e) {
     if ([404, 410].includes(e.statusCode))
       await client.from("devices").delete().eq("endpoint", d.endpoint);

@@ -30,14 +30,16 @@ self.addEventListener("fetch", (e) => {
   )
     e.respondWith(caches.match(u.pathname).then((x) => x || fetch(e.request)));
 });
-self.addEventListener("push", (e) =>
+self.addEventListener("push", (e) => {
+  const payload = e.data?.json() || {};
   e.waitUntil(
     self.registration.showNotification("Unser Zuhause", {
-      body: e.data.json().message,
+      body: String(payload.message || "Neue Erinnerung"),
       icon: "/192.png",
+      ...(typeof payload.tag === "string" ? { tag: payload.tag } : {}),
     }),
-  ),
-);
+  );
+});
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil(self.clients.openWindow("/"));

@@ -8,6 +8,7 @@ import {
   recipePhotoPages,
   validateWeekInput,
 } from "../../server/lib.mjs";
+import { validateLeftoversInput } from "../../server/leftovers.mjs";
 export default async (req) => {
   const reply = (value, status = 200) =>
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -36,6 +37,7 @@ export default async (req) => {
     if (action === "recipe_photo") recipePhotoPages(image);
     if (["week_select", "week_web"].includes(action))
       validateWeekInput(action, input);
+    if (action === "leftovers") validateLeftoversInput(input);
     let paid = [
       "photo",
       "receipt",
@@ -45,6 +47,7 @@ export default async (req) => {
       "recipe",
       "search",
       "recipe_photo",
+      "leftovers",
     ].includes(action);
     const { data: n, error } = await c.rpc("charge", {
       p: user.id,

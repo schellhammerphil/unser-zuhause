@@ -1,5 +1,5 @@
 export const people = ["Philipp", "Leonie"],
-  stores = ["Kühlschrank", "Gefrierschrank", "Vorratsschrank"],
+  stores = ["Vorrat"],
   cats = [
     "Lebensmittel",
     "Wohnen",
@@ -159,3 +159,74 @@ export function merge(base, local, remote) {
   }
   return { out, conflicts };
 }
+
+// A checked shopping entry becomes one stable stock lot, regardless of which device clears it.
+// Separate lots preserve existing expiry dates and prevent duplicate transfers after concurrent sync.
+export function transferBought(data, selectedIds) {
+  const ops = [];
+  for (const id of new Set(selectedIds)) {
+    const item = data[id];
+    if (!item || item.type !== "shop" || item.done !== true) continue;
+    if (
+      !item.name?.trim() ||
+      !Number.isFinite(Number(item.qty)) ||
+      Number(item.qty) <= 0 ||
+      !unitList.includes(item.unit)
+    )
+      throw Error("Name, Menge oder Einheit eines Einkaufs prüfen.");
+    const stockId = "purchase:" + item.id;
+    if (
+      data[stockId] &&
+      (data[stockId].type !== "stock" ||
+        data[stockId].sourceShoppingId !== item.id)
+    )
+      throw Error("Dieser Einkauf kann nicht eindeutig übernommen werden.");
+    if (!data[stockId])
+      ops.push({
+        id: stockId,
+        type: "stock",
+        name: item.name.trim(),
+        qty: Number(item.qty),
+        unit: item.unit,
+        store: "Vorrat",
+        sourceShoppingId: item.id,
+      });
+    ops.push(item.id);
+  }
+  return ops;
+}
+export function berlinClock(now = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Berlin",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now)
+      .map((p) => [p.type, p.value]),
+  );
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`,
+  };
+}
+export const taskTime = (task) =>
+  typeof task?.remindAt === "string" &&
+  /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(task.remindAt)
+    ? task.remindAt
+    : "09:00";
+export const taskIsDue = (task, clock = berlinClock()) =>
+  !!task?.date &&
+  (task.date < clock.date ||
+    (task.date === clock.date && taskTime(task) <= clock.time));
+// Kitchen ideas must not select obvious non-food household articles.
+export const isFoodCandidate = (name) =>
+  typeof name === "string" &&
+  name.trim() &&
+  !/(?:reiniger|reinigungsmittel|spülmittel|waschmittel|putzmittel|weichspüler|desinfektionsmittel|toilettenpapier|klopapier|taschentücher|küchenrolle|backpapier|alufolie|frischhaltefolie|zahnpasta|zahnbürste|hundefutter|katzenfutter|tierfutter|spülmaschinentabs|geschirrspültabs|spülschwamm|müllbeutel|plastikbeutel|feuchttücher|nagellack|kalklöser|entkalker|\b(?:batterie|batterien|waschpulver|spültabs|desinfektion|bleiche|medikament|medikamente|tabletten|kerzen|tiersnack|dünger|kosmetik|deo|windeln|shampoo|seife)\b)/i.test(
+    name,
+  );
