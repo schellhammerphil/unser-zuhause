@@ -131,9 +131,13 @@ export async function ai(action, input, image) {
   const format = plan
     ? ' Berücksichtige Vorräte, bald fällige zuerst. {"items":[{"name":"Titel","servings":2,"minutes":25,"ingredients":"200 g Mehl\\n2 Stück Eier","instructions":"Knappe vollständige Schritte"}]}. Zutaten mit Zahl, Einheit und Name pro Zeile.'
     : "";
-  const content = [
-    { type: "input_text", text: JSON.stringify(input || {}).slice(0, 12000) },
-  ];
+const content = [
+  {
+    type: "input_text",
+    text: "Antworte ausschließlich im JSON-Format. Eingabedaten: " +
+      JSON.stringify(input || {}).slice(0, 12000)
+  },
+];
   if (["photo", "receipt"].includes(action)) {
     if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image))
       throw Error("Bild ungültig");
