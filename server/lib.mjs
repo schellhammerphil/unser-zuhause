@@ -176,6 +176,8 @@ export async function ai(action, input, image) {
     console.error("OpenAI API error", {
       status: res.status,
       code,
+      message: err.message,
+      param: err.param,
       request_id: res.headers.get("x-request-id")
     });
 
